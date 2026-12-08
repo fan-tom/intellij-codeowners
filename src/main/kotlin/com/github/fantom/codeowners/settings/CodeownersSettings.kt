@@ -20,7 +20,9 @@ class CodeownersSettings : PersistentStateComponent<Element?>, Listenable<Codeow
 //        LANGUAGES_LANGUAGE("language"),
 //        LANGUAGES_ID("id"),
         CODEOWNERS_FILE_STATUS("codeownersFileStatus"),
-        INSERT_AT_CURSOR("insertAtCursor");
+        INSERT_AT_CURSOR("insertAtCursor"),
+        FILE_RESOLUTION_MODE("fileResolutionMode"),
+        CUSTOM_CODEOWNERS_FILE_PATH("customCodeownersFilePath");
 
         override fun toString() = key
     }
@@ -43,6 +45,32 @@ class CodeownersSettings : PersistentStateComponent<Element?>, Listenable<Codeow
     var insertAtCursor = false
         set(value) {
             notifyOnChange(KEY.INSERT_AT_CURSOR, insertAtCursor, value)
+            field = value
+        }
+
+    /** How CODEOWNERS files are discovered in the project. */
+    enum class FileResolutionMode {
+        /** Use all CODEOWNERS files found in the project at their standard locations. */
+        AUTOMATIC,
+
+        /** Use only a single file, configured by [customCodeownersFilePath]. */
+        CUSTOM_FILE,
+    }
+
+    /** Mode of CODEOWNERS files resolution. */
+    var fileResolutionMode = FileResolutionMode.AUTOMATIC
+        set(value) {
+            notifyOnChange(KEY.FILE_RESOLUTION_MODE, fileResolutionMode, value)
+            field = value
+        }
+
+    /**
+     * Path to the single CODEOWNERS file used when [fileResolutionMode] is [FileResolutionMode.CUSTOM_FILE].
+     * Either absolute, or relative to the project root directory.
+     */
+    var customCodeownersFilePath = DEFAULT_CUSTOM_CODEOWNERS_FILE_PATH
+        set(value) {
+            notifyOnChange(KEY.CUSTOM_CODEOWNERS_FILE_PATH, customCodeownersFilePath, value)
             field = value
         }
 
@@ -74,6 +102,9 @@ class CodeownersSettings : PersistentStateComponent<Element?>, Listenable<Codeow
     override fun getState() = Element(KEY.ROOT.toString()).apply {
         setAttribute(KEY.MISSING_CODEOWNERS.toString(), missingCodeowners.toString())
         setAttribute(KEY.CODEOWNERS_FILE_STATUS.toString(), codeownersFileStatus.toString())
+        setAttribute(KEY.INSERT_AT_CURSOR.toString(), insertAtCursor.toString())
+        setAttribute(KEY.FILE_RESOLUTION_MODE.toString(), fileResolutionMode.name)
+        setAttribute(KEY.CUSTOM_CODEOWNERS_FILE_PATH.toString(), customCodeownersFilePath)
 
 //            addContent(
 //                Element(KEY.LANGUAGES.toString()).apply {
@@ -102,6 +133,15 @@ class CodeownersSettings : PersistentStateComponent<Element?>, Listenable<Codeow
             }
             getAttributeValue(KEY.CODEOWNERS_FILE_STATUS.toString())?.let {
                 codeownersFileStatus = it.toBoolean()
+            }
+            getAttributeValue(KEY.INSERT_AT_CURSOR.toString())?.let {
+                insertAtCursor = it.toBoolean()
+            }
+            getAttributeValue(KEY.FILE_RESOLUTION_MODE.toString())?.let { mode ->
+                FileResolutionMode.entries.firstOrNull { it.name == mode }?.let { fileResolutionMode = it }
+            }
+            getAttributeValue(KEY.CUSTOM_CODEOWNERS_FILE_PATH.toString())?.let {
+                customCodeownersFilePath = it
             }
 
 //            getChild(KEY.LANGUAGES.toString()).children.forEach {
@@ -162,6 +202,8 @@ class CodeownersSettings : PersistentStateComponent<Element?>, Listenable<Codeow
 //    }
 
     companion object {
+        const val DEFAULT_CUSTOM_CODEOWNERS_FILE_PATH = "CODEOWNERS"
+
         fun getInstance(): CodeownersSettings = service()
     }
 }

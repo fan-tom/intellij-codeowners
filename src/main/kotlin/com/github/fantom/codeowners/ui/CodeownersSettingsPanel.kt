@@ -1,8 +1,12 @@
 package com.github.fantom.codeowners.ui
 
+import com.github.fantom.codeowners.settings.CodeownersSettings
+import com.github.fantom.codeowners.settings.CodeownersSettings.FileResolutionMode
 import com.intellij.openapi.Disposable
 import javax.swing.JCheckBox
 import javax.swing.JPanel
+import javax.swing.JRadioButton
+import javax.swing.JTextField
 
 /**
  * UI form for [com.github.fantom.codeowners.settings.CodeownersSettings] edition.
@@ -24,6 +28,25 @@ class CodeownersSettingsPanel : Disposable {
 
     /** Defines if new content should be inserted at the cursor's position or at the document end. */
     private lateinit var insertAtCursorCheckBox: JCheckBox
+
+    /** Selects [FileResolutionMode.AUTOMATIC] CODEOWNERS files resolution. */
+    private lateinit var automaticResolutionRadioButton: JRadioButton
+
+    /** Selects [FileResolutionMode.CUSTOM_FILE] CODEOWNERS files resolution. */
+    private lateinit var customFileRadioButton: JRadioButton
+
+    /** Path to the custom CODEOWNERS file, absolute or relative to the project root. */
+    private lateinit var customFilePathTextField: JTextField
+
+    init {
+        automaticResolutionRadioButton.addItemListener { updateCustomFilePathEnabled() }
+        customFileRadioButton.addItemListener { updateCustomFilePathEnabled() }
+        updateCustomFilePathEnabled()
+    }
+
+    private fun updateCustomFilePathEnabled() {
+        customFilePathTextField.isEnabled = customFileRadioButton.isSelected
+    }
 //
 //    /** Splitter element. */
 //    private lateinit var templatesSplitter: Splitter
@@ -121,6 +144,22 @@ class CodeownersSettingsPanel : Disposable {
         get() = insertAtCursorCheckBox.isSelected
         set(selected) {
             insertAtCursorCheckBox.isSelected = selected
+        }
+
+    var fileResolutionMode
+        get() = if (customFileRadioButton.isSelected) FileResolutionMode.CUSTOM_FILE else FileResolutionMode.AUTOMATIC
+        set(mode) {
+            when (mode) {
+                FileResolutionMode.AUTOMATIC -> automaticResolutionRadioButton.isSelected = true
+                FileResolutionMode.CUSTOM_FILE -> customFileRadioButton.isSelected = true
+            }
+            updateCustomFilePathEnabled()
+        }
+
+    var customCodeownersFilePath: String
+        get() = customFilePathTextField.text.trim().ifEmpty { CodeownersSettings.DEFAULT_CUSTOM_CODEOWNERS_FILE_PATH }
+        set(path) {
+            customFilePathTextField.text = path
         }
 //
 //    var unignoreActions
