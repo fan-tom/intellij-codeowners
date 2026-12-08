@@ -10,6 +10,7 @@ import com.github.fantom.codeowners.indexing.OwnerString
 import com.github.fantom.codeowners.lang.CodeownersLanguage
 import com.github.fantom.codeowners.services.CodeownersMatcher
 import com.github.fantom.codeowners.settings.CodeownersSettings
+import com.github.fantom.codeowners.settings.CodeownersSettings.FileResolutionMode
 import com.github.fantom.codeowners.util.*
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -24,11 +25,13 @@ import com.intellij.openapi.project.*
 import com.intellij.openapi.project.DumbService.DumbModeListener
 import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsListener
 import com.intellij.openapi.vcs.VcsRoot
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileListener
@@ -43,6 +46,8 @@ import com.intellij.util.messages.MessageBusConnection
 import com.intellij.util.messages.Topic
 import com.jetbrains.rd.util.concurrentMapOf
 import java.io.Serializable
+import java.nio.file.InvalidPathException
+import java.nio.file.Paths
 
 typealias OwnersList = List<OwnerString>
 typealias OwnersSet = Set<OwnerString>
@@ -123,9 +128,11 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
     private var messageBus = project.messageBus.connect(this)
     private val cachedCodeownersFilesIndex = CachedConcurrentMap
         .create<CodeownersFileType, List<CodeownersEntryOccurrence>> { key ->
-            CodeownersFilesIndex.getEntries(
-                project,
-                key
+            filterByResolutionMode(
+                CodeownersFilesIndex.getEntries(
+                    project,
+                    key
+                )
             )
         }
 
@@ -181,6 +188,12 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
     private val settingsListener = CodeownersSettings.Listener { key, value ->
         when (key) {
             CodeownersSettings.KEY.CODEOWNERS_FILE_STATUS -> toggle(value as Boolean)
+            CodeownersSettings.KEY.FILE_RESOLUTION_MODE,
+            CodeownersSettings.KEY.CUSTOM_CODEOWNERS_FILE_PATH -> {
+                cachedCodeownersFilesIndex.clear()
+                expiringStatusCache.clear()
+                debouncedStatusesChanged.run()
+            }
 //            CodeownersSettings.KEY.HIDE_IGNORED_FILES -> ProjectView.getInstance(project).refresh()
             else -> {}
         }
@@ -188,6 +201,45 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
 
     init {
         toggle(isEnabled)
+    }
+
+    private val isCustomFileMode
+        get() = settings.fileResolutionMode == FileResolutionMode.CUSTOM_FILE
+
+    /**
+     * Resolves the single CODEOWNERS file configured in [CodeownersSettings.customCodeownersFilePath].
+     * The path may be absolute or relative to the project root directory.
+     *
+     * @return the configured file, or null if the path is empty, invalid, or the file doesn't exist
+     */
+    @Suppress("ReturnCount")
+    fun resolveCustomCodeownersFile(): VirtualFile? {
+        val rawPath = settings.customCodeownersFilePath.trim().ifEmpty { return null }
+        val path = FileUtil.toSystemIndependentName(rawPath)
+        val isAbsolute = try {
+            Paths.get(rawPath).isAbsolute
+        } catch (e: InvalidPathException) {
+            LOGGER.debug("Invalid custom CODEOWNERS file path: $rawPath", e)
+            return null
+        }
+        val file = if (isAbsolute) {
+            LocalFileSystem.getInstance().findFileByPath(path)
+        } else {
+            project.guessProjectDir()?.findFileByRelativePath(path.removePrefix("./"))
+        }
+        return file?.takeUnless { it.isDirectory }
+    }
+
+    /**
+     * In [FileResolutionMode.CUSTOM_FILE] mode keeps only the entries of the configured CODEOWNERS file,
+     * otherwise returns [entries] unchanged.
+     */
+    private fun filterByResolutionMode(entries: List<CodeownersEntryOccurrence>): List<CodeownersEntryOccurrence> {
+        if (!isCustomFileMode) {
+            return entries
+        }
+        val customFileUrl = resolveCustomCodeownersFile()?.url ?: return emptyList()
+        return entries.filter { it.url == customFileUrl }
     }
 
     /**
@@ -324,7 +376,7 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
     }
 
     private fun getRoot(codeownersVirtualFile: VirtualFile): VirtualFile? {
-        val vcsRoot = vcsRoots
+        val closestVcsRoot = vcsRoots
             .mapNotNull { root ->
                 // TODO consider VcsUtils.getVscRootFor(Project, VirtualFile)
                 VfsUtilCore.getRelativePath(codeownersVirtualFile, root.path)
@@ -334,7 +386,15 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
             }
             .minByOrNull {
                 it.second
-            }?.first ?: return null
+            }?.first
+        if (isCustomFileMode) {
+            // The file was chosen explicitly, so it is not required to be in one of the standard locations:
+            // resolve its patterns against the repository root, or against the project root if there is no VCS
+            return closestVcsRoot?.let {
+                (codeownersVirtualFile.fileType as CodeownersFileType).getRoot(it, codeownersVirtualFile) ?: it.path
+            } ?: project.guessProjectDir()
+        }
+        val vcsRoot = closestVcsRoot ?: return null
         return (codeownersVirtualFile.fileType as CodeownersFileType).getRoot(vcsRoot, codeownersVirtualFile)
     }
 
@@ -342,6 +402,9 @@ class CodeownersManager(private val project: Project) : DumbAware, Disposable {
 
     @Suppress("ReturnCount")
     private fun codeownersFilesExist(): Boolean {
+        if (isCustomFileMode) {
+            return resolveCustomCodeownersFile()?.fileType is CodeownersFileType
+        }
         return CodeownersBundle.LANGUAGES
             .asSequence()
             .map { it.filename }

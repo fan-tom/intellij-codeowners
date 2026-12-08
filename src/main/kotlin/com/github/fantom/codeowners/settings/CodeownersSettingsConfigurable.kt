@@ -25,7 +25,9 @@ class CodeownersSettingsConfigurable : SearchableConfigurable, VcsConfigurablePr
 
     override fun isModified() = settingsPanel.run {
         !Comparing.equal(settings.missingCodeowners, missingCodeowners) ||
-            !Comparing.equal(settings.insertAtCursor, insertAtCursor) // ||
+            !Comparing.equal(settings.insertAtCursor, insertAtCursor) ||
+            settings.fileResolutionMode != fileResolutionMode ||
+            settings.customCodeownersFilePath != customCodeownersFilePath // ||
 //            !languagesSettings.equalSettings(settings.languagesSettings)
     }
 
@@ -33,6 +35,8 @@ class CodeownersSettingsConfigurable : SearchableConfigurable, VcsConfigurablePr
         settingsPanel.apply {
             settings.missingCodeowners = missingCodeowners
             settings.insertAtCursor = insertAtCursor
+            settings.customCodeownersFilePath = customCodeownersFilePath
+            settings.fileResolutionMode = fileResolutionMode
 //            settings.languagesSettings = languagesSettings.settings
         }
     }
@@ -41,6 +45,8 @@ class CodeownersSettingsConfigurable : SearchableConfigurable, VcsConfigurablePr
         settingsPanel.apply {
             missingCodeowners = settings.missingCodeowners
             insertAtCursor = settings.insertAtCursor
+            fileResolutionMode = settings.fileResolutionMode
+            customCodeownersFilePath = settings.customCodeownersFilePath
 //            languagesSettings.update(settings.languagesSettings.clone())
         }
     }
